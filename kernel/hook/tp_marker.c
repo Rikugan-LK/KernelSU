@@ -11,6 +11,45 @@
 #include "selinux/selinux.h"
 #include "compat/jailbreak.h"
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+#include <linux/kallsyms.h>
+#include <linux/rcupdate.h>
+/* 4.14 does not export tasklist_lock, find_task_by_vpid() or get_task_cred(). */
+static rwlock_t *ksu_tasklist_lock_ptr(void)
+{
+    static rwlock_t *tl;
+    if (unlikely(!tl))
+        tl = (rwlock_t *)kallsyms_lookup_name("tasklist_lock");
+    return tl;
+}
+#define KSU_TASKLIST_RLOCK() do { rwlock_t *__tl = ksu_tasklist_lock_ptr(); if (__tl) read_lock(__tl); } while (0)
+#define KSU_TASKLIST_RUNLOCK() do { rwlock_t *__tl = ksu_tasklist_lock_ptr(); if (__tl) read_unlock(__tl); } while (0)
+static struct task_struct *ksu_find_task_by_vpid(pid_t nr)
+{
+    static struct task_struct *(*fn)(pid_t);
+    if (unlikely(!fn))
+        fn = (void *)kallsyms_lookup_name("find_task_by_vpid");
+    return fn ? fn(nr) : NULL;
+}
+static const struct cred *ksu_get_task_cred(struct task_struct *task)
+{
+    const struct cred *cred;
+    rcu_read_lock();
+    do {
+        cred = __task_cred(task);
+        if (atomic_inc_not_zero((atomic_t *)&cred->usage))
+            break;
+    } while (1);
+    rcu_read_unlock();
+    return cred;
+}
+#else
+#define KSU_TASKLIST_RLOCK() read_lock(&tasklist_lock)
+#define KSU_TASKLIST_RUNLOCK() read_unlock(&tasklist_lock)
+#define ksu_find_task_by_vpid(nr) find_task_by_vpid(nr)
+#define ksu_get_task_cred(t) get_task_cred(t)
+#endif
+
 // Tracepoint registration count management
 // == 1: just us
 // >  1: someone else is also using syscall tracepoint e.g. ftrace
@@ -56,14 +95,14 @@ void ksu_clear_task_tracepoint_flag_if_needed(struct task_struct *t)
 static void handle_process_mark(bool mark)
 {
     struct task_struct *p, *t;
-    read_lock(&tasklist_lock);
+    KSU_TASKLIST_RLOCK();
     for_each_process_thread (p, t) {
         if (mark)
             ksu_set_task_tracepoint_flag(t);
         else
             ksu_clear_task_tracepoint_flag(t);
     }
-    read_unlock(&tasklist_lock);
+    KSU_TASKLIST_RUNLOCK();
 }
 
 void ksu_mark_all_process(void)
@@ -81,14 +120,14 @@ void ksu_unmark_all_process(void)
 void ksu_mark_running_process_locked(void)
 {
     struct task_struct *p, *t;
-    read_lock(&tasklist_lock);
+    KSU_TASKLIST_RLOCK();
     for_each_process_thread (p, t) {
         if (t->pid != 1 && !t->mm) {
             // skip kernel threads, but always allow pid 1
             continue;
         }
         int uid = task_uid(t).val;
-        const struct cred *cred = get_task_cred(t);
+        const struct cred *cred = ksu_get_task_cred(t);
         bool ksu_root_process = uid == 0 && is_task_ksu_domain(cred);
         bool is_zygote_process = is_zygote(cred);
         bool is_shell = uid == 2000;
@@ -103,7 +142,7 @@ void ksu_mark_running_process_locked(void)
         }
         ksu_put_cred(cred);
     }
-    read_unlock(&tasklist_lock);
+    KSU_TASKLIST_RUNLOCK();
 }
 
 void ksu_mark_running_process(void)
@@ -126,7 +165,7 @@ int ksu_get_task_mark(pid_t pid)
     int marked = -ESRCH;
 
     rcu_read_lock();
-    task = find_task_by_vpid(pid);
+    task = ksu_find_task_by_vpid(pid);
     if (task) {
         get_task_struct(task);
         rcu_read_unlock();
@@ -151,7 +190,7 @@ int ksu_set_task_mark(pid_t pid, bool mark)
     int ret = -ESRCH;
 
     rcu_read_lock();
-    task = find_task_by_vpid(pid);
+    task = ksu_find_task_by_vpid(pid);
     if (task) {
         get_task_struct(task);
         rcu_read_unlock();

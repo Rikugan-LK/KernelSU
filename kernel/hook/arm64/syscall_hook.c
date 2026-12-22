@@ -122,7 +122,11 @@ static int __init ksu_find_ni_syscall_slots(int *out_slots, int max_slots)
     if (!ksu_syscall_table || max_slots <= 0)
         return 0;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
+    ni_syscall = (unsigned long)ksu_resolve_symbol_for_functable_hook("sys_ni_syscall");
+#else
     ni_syscall = (unsigned long)ksu_resolve_symbol_for_functable_hook("__arm64_sys_ni_syscall");
+#endif
 
     pr_info("sys_ni_syscall: 0x%lx\n", ni_syscall);
 
@@ -208,6 +212,14 @@ void __init ksu_syscall_hook_init(void)
 
     if (!ksu_syscall_table)
         return;
+
+#ifdef KSU_LEGACY_DIRECT_SYSCALL_HOOKS
+    /* No sys_enter tracepoint on this kernel: syscall_hook_manager patches the
+     * hooked syscalls directly in sys_call_table instead of installing the
+     * dispatcher in a spare ni_syscall slot. */
+    pr_info("sys_call_table=0x%lx (legacy direct syscall hooks)\n", (unsigned long)ksu_syscall_table);
+    return;
+#endif
 
     // Find one ni_syscall slot for the dispatcher
     if (ksu_find_ni_syscall_slots(&ni_slot, 1) < 1) {

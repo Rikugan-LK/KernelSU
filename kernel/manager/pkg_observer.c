@@ -1,3 +1,4 @@
+#include "ksu_legacy.h"
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/module.h>
 #include <linux/fs.h>
@@ -11,6 +12,24 @@
 #include "klog.h" // IWYU pragma: keep
 #include "manager/throne_tracker.h"
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+/*
+ * Legacy 4.14 fsnotify has a different callback signature (handle_event) and
+ * mark API; the live packages.list observer is optional (throne_tracker still
+ * runs at init and on every execve), so stub it out.
+ */
+#include <linux/version.h>
+#include "klog.h" // IWYU pragma: keep
+#include "manager/manager_observer.h"
+
+int ksu_observer_init(void)
+{
+    pr_info("legacy kernel: manager observer disabled\n");
+    return 0;
+}
+
+void ksu_observer_exit(void) {}
+#else
 #define MASK_SYSTEM (FS_CREATE | FS_MOVE | FS_EVENT_ON_CHILD)
 
 struct watch_dir {
@@ -45,7 +64,7 @@ static void ksu_defer_track_throne(void)
         cb = kzalloc(sizeof(*cb), GFP_KERNEL);
         if (cb) {
             cb->func = ksu_track_throne_tw_func;
-            if (!task_work_add(current, cb, TWA_RESUME))
+            if (!ksu_task_work_add(current, cb, TWA_RESUME))
                 return;
             kfree(cb);
         }
@@ -155,3 +174,4 @@ void __exit ksu_observer_exit(void)
     fsnotify_put_group(g);
     pr_info("observer exit done\n");
 }
+#endif /* LINUX_VERSION_CODE >= 4.17 */

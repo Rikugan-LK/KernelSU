@@ -1,3 +1,18 @@
+#include <linux/version.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+/*
+ * Legacy 4.14 vendor kernels use the old SELinux internals (no selinux_state,
+ * no selinux_policy struct), so the SELinux hiding feature is disabled.
+ * KernelSU stays permissive there, which already makes the status file report
+ * permissive.
+ */
+#include "selinux_hide.h"
+void ksu_selinux_hide_init() {}
+void ksu_selinux_hide_exit() {}
+void ksu_selinux_hide_drop_backup_if_unused() {}
+void ksu_selinux_hide_handle_second_stage() {}
+void ksu_selinux_hide_handle_post_fs_data() {}
+#else
 #include "selinux_hide.h"
 #include "infra/symbol_resolver.h"
 #include "linux/jump_label.h"
@@ -1279,3 +1294,4 @@ allow:
     avd->allowed = 0xffffffff;
     goto out;
 }
+#endif /* LINUX_VERSION_CODE >= 4.17 */

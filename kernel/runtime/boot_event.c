@@ -1,3 +1,4 @@
+#include <linux/version.h>
 #include "feature/selinux_hide.h"
 #include <linux/err.h>
 #include <linux/fs.h>
@@ -36,7 +37,9 @@ void on_post_fs_data(void)
     ksu_feature_apply_forced();
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0)
 extern void ext4_unregister_sysfs(struct super_block *sb);
+#endif
 
 int nuke_ext4_sysfs(const char *mnt)
 {
@@ -54,9 +57,15 @@ int nuke_ext4_sysfs(const char *mnt)
         return -EINVAL;
     }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+    /* 4.14 does not export ext4_unregister_sysfs(); nothing to hide. */
+    path_put(&path);
+    return 0;
+#else
     ext4_unregister_sysfs(path.dentry->d_inode->i_sb);
     path_put(&path);
     return 0;
+#endif
 }
 
 void on_module_mounted(void)

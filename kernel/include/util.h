@@ -57,8 +57,22 @@ static_assert(1 == 0, "Unsupported architecture!");
 #define __ksyscall_exp(func, arg) __ksyscall_concat(func, arg)
 #define ksyscall(...) __ksyscall_exp(ksyscall_, __ksyscall_count_args(__VA_ARGS__))(__VA_ARGS__)
 
+#if defined(__aarch64__) && LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
+/* 4.14 arm64 has no __arm64_sys_* wrappers and Samsung does not export
+ * sys_close() to modules; resolve it through kallsyms_lookup_name(). */
+#include <linux/kallsyms.h>
+static inline long ksu_legacy_close_fd(unsigned int fd)
+{
+    static long (*fn)(unsigned int);
+    if (unlikely(!fn))
+        fn = (void *)kallsyms_lookup_name("sys_close");
+    return fn ? fn(fd) : -ENOSYS;
+}
+#define ksu_close_fd(fd) ({ ksu_legacy_close_fd(fd); })
+#else
 #define ksu_close_fd(fd) ({ ksyscall(close, fd); })
 #define ksu_sys_setns(fd, flags) ({ ksyscall(setns, fd, flags); })
+#endif
 
 static inline struct file *ksu_filp_open_nonotify(const char *path, int flags)
 {

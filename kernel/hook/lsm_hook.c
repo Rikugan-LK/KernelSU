@@ -102,7 +102,9 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
     size_t i;
 #else
     unsigned long heads_addr;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0)
     struct hlist_head *head;
+#endif
     struct security_hook_list *selected_entry = NULL;
     void **selected_slot = NULL;
     void *selected_origin = NULL;
@@ -276,6 +278,66 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
     hook->original = selected_origin;
     pr_info("lsm_hook: patched %s hook slot %px from %px to %px\n", hook->head_name ?: "unknown", selected_slot,
             selected_origin, hook->replacement);
+#elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+    /* 4.14 LSMs keep their hooks in struct list_head lists hanging off
+     * security_hook_heads (still a flat struct of list heads, no hlist). */
+    heads_addr = find_kernel_symbol_exact("security_hook_heads");
+    if (!heads_addr) {
+        pr_err("lsm_hook: failed to resolve security_hook_heads\n");
+        ret = -ENOENT;
+        goto out_unlock;
+    }
+    {
+        struct list_head *head = (struct list_head *)(heads_addr + hook->head_offset);
+        struct list_head *pos;
+
+        list_for_each(pos, head) {
+            struct security_hook_list *e = list_entry(pos, struct security_hook_list, list);
+            void **slot = (void **)((char *)e + hook->hook_offset);
+            void *current_origin = READ_ONCE(*slot);
+            int j;
+            for (j = 0; j < ksu_lsm_hook_count; j++) {
+                if (ksu_lsm_hook_entries[j].hook->replacement == current_origin) {
+                    current_origin = ksu_lsm_hook_entries[j].hook->original;
+                    break;
+                }
+            }
+            if (current_origin == hook->replacement) {
+                ret = -EALREADY;
+                goto out_unlock;
+            }
+            if (current_origin == target) {
+                pr_info("found %s (target %s) in head %s\n", hook->head_name, hook->target_name, hook->head_name);
+                selected_entry = e;
+                selected_slot = slot;
+                selected_origin = current_origin;
+                break;
+            }
+        }
+    }
+
+    if (!selected_entry) {
+        pr_err("lsm_hook: target %s not found in head %s\n", target_name, hook->head_name ?: "unknown");
+        ret = -ENOENT;
+        goto out_unlock;
+    }
+
+    ret = ksu_lsm_hook_track(hook);
+    if (ret) {
+        pr_err("lsm_hook: too many hooks to track: %d\n", ret);
+        goto out_unlock;
+    }
+
+    if (ksu_lsm_hook_patch_slot(selected_slot, hook->replacement)) {
+        pr_err("lsm_hook: failed to patch %s\n", hook->head_name ?: "unknown");
+        ret = -EFAULT;
+        goto out_untrack;
+    }
+
+    hook->entry = selected_entry;
+    hook->original = selected_origin;
+    pr_info("lsm_hook: patched %s hook slot %px from %px to %px\n", hook->head_name ?: "unknown", selected_slot,
+            selected_origin, hook->replacement);
 #else
     heads_addr = find_kernel_symbol_exact("security_hook_heads");
     if (!heads_addr) {
@@ -408,6 +470,9 @@ void ksu_lsm_unhook(struct ksu_lsm_hook *hook)
     }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+    slot = (void **)((char *)hook->entry + hook->hook_offset);
+#elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+    /* Legacy list_head based hooks: entries are only ever patched in place. */
     slot = (void **)((char *)hook->entry + hook->hook_offset);
 #else
     if (hook->entry == &hook->list) {

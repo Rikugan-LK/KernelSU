@@ -41,6 +41,16 @@ static const struct ksu_feature_handler kernel_umount_handler = {
     .set_handler = kernel_umount_feature_set,
 };
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+/* 4.14 has no path_umount(). Kernel umount is best-effort module-hiding sugar;
+ * without it the mount simply stays visible to non-root processes. */
+static void ksu_umount_mnt(const char *mnt, struct path *path, int flags)
+{
+    (void)mnt;
+    (void)flags;
+    path_put(path);
+}
+#else
 extern int path_umount(struct path *path, int flags);
 
 static void ksu_umount_mnt(const char *mnt, struct path *path, int flags)
@@ -50,6 +60,7 @@ static void ksu_umount_mnt(const char *mnt, struct path *path, int flags)
         pr_info("umount %s failed: %d\n", mnt, err);
     }
 }
+#endif
 
 static void try_umount(const char *mnt, int flags)
 {

@@ -1,3 +1,27 @@
+#include <linux/version.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+/*
+ * Samsung 4.14 kernels (Exynos 9611, no CONFIG_RKP) do not have RKP, and the
+ * symbols this workaround needs (aarch64_insn_patch_text, aarch64_insn_write,
+ * module_alloc, set_memory_ro) are not exported to modules there.
+ */
+#include <linux/jump_label.h>
+#include "compat/jailbreak.h"
+DEFINE_STATIC_KEY_FALSE(ksu_rkp_key);
+void rkp_jb_init(void) {}
+void rkp_jb_exit(void) {}
+int ksu_rkp_branch_patch(void *dst, void *src)
+{
+    (void)dst;
+    (void)src;
+    return -EOPNOTSUPP;
+}
+void *ksu_rkp_get_stub(void *fn)
+{
+    return fn;
+}
+void ksu_rkp_branch_exit(void) {}
+#else
 /* SPDX-License-Identifier: GPL-2.0-only */
 
 #include <linux/jump_label.h>
@@ -311,3 +335,5 @@ void *ksu_rkp_get_stub(void *fn)
 }
 
 #endif /* __aarch64__ */
+
+#endif /* LINUX_VERSION_CODE >= 4.17 */

@@ -4,6 +4,10 @@
 #include <linux/uaccess.h>
 #include <linux/version.h>
 #include <linux/thread_info.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+#include <linux/sched/task.h>   /* tasklist_lock, init_task */
+#include <linux/sched/signal.h> /* task_pgrp(), task_session() */
+#endif
 #include "uapi/supercall.h"
 #include "supercall/internal.h"
 #include "arch.h" // IWYU pragma: keep
@@ -657,14 +661,40 @@ static int add_try_umount(void __user *arg)
     return 0;
 }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+#include <linux/kallsyms.h>
+/* Samsung 4.14 does not export tasklist_lock/change_pid() to modules. */
+static rwlock_t *ksu_legacy_tasklist_lock(void)
+{
+    static rwlock_t *tl;
+    if (unlikely(!tl))
+        tl = (rwlock_t *)kallsyms_lookup_name("tasklist_lock");
+    return tl;
+}
+static void ksu_legacy_change_pid(struct task_struct *p, enum pid_type type, struct pid *pid)
+{
+    static void (*fn)(struct task_struct *, enum pid_type, struct pid *);
+    if (unlikely(!fn))
+        fn = (void *)kallsyms_lookup_name("change_pid");
+    if (fn)
+        fn(p, type, pid);
+}
+#define change_pid ksu_legacy_change_pid
+#endif
+
 static int do_set_init_pgrp(void __user *arg)
 {
     int err;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
     struct pid *pids[PIDTYPE_MAX] = { 0 };
 #endif
-
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+    rwlock_t *tl = ksu_legacy_tasklist_lock();
+    if (tl)
+        write_lock_irq(tl);
+#else
     write_lock_irq(&tasklist_lock);
+#endif
     struct task_struct *p = current->group_leader;
     struct pid *init_group = task_pgrp(&init_task);
 
@@ -682,7 +712,12 @@ static int do_set_init_pgrp(void __user *arg)
     }
 
 out:
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+    if (tl)
+        write_unlock_irq(tl);
+#else
     write_unlock_irq(&tasklist_lock);
+#endif
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
     free_pids(pids);
 #endif

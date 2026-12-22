@@ -1,3 +1,18 @@
+#include <linux/version.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+/*
+ * Legacy 4.14: path_mount()/ksys_setns()/ns_get_path() do not exist. The
+ * mount-namespace switching modes are optional; fall back to "inherited".
+ */
+#include "klog.h" // IWYU pragma: keep
+#include "infra/su_mount_ns.h"
+
+void setup_mount_ns(int32_t ns_mode)
+{
+    if (ns_mode != KSU_NS_INHERITED)
+        pr_info("legacy kernel: mount namespace mode %d unsupported, using inherited\n", ns_mode);
+}
+#else
 #include <linux/dcache.h>
 #include <linux/errno.h>
 #include <linux/fdtable.h>
@@ -154,3 +169,5 @@ void setup_mount_ns(int32_t ns_mode)
     }
     revert_creds(old_cred);
 }
+
+#endif /* LINUX_VERSION_CODE >= 4.17 */

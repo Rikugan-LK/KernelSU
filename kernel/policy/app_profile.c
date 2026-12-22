@@ -65,7 +65,28 @@ void setup_groups(struct root_profile *profile, struct cred *cred)
     put_group_info(group_info);
 }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+/* Samsung 4.14 does not export alloc_uid()/free_uid(); resolve them lazily. */
+static struct user_struct *ksu_legacy_alloc_uid(kuid_t uid)
+{
+    static struct user_struct *(*fn)(kuid_t);
+    if (unlikely(!fn))
+        fn = (void *)kallsyms_lookup_name("alloc_uid");
+    return fn ? fn(uid) : NULL;
+}
+static void ksu_legacy_free_uid(struct user_struct *u)
+{
+    static void (*fn)(struct user_struct *);
+    if (unlikely(!fn))
+        fn = (void *)kallsyms_lookup_name("free_uid");
+    if (fn)
+        fn(u);
+}
+#define alloc_uid ksu_legacy_alloc_uid
+#define free_uid ksu_legacy_free_uid
+#else
 void seccomp_filter_release(struct task_struct *tsk);
+#endif
 
 // https://cs.android.com/android/_/android/kernel/common/+/5346453405bf12d7ed6003f45dd47b71744fe1be
 // Some 15-6.6 kernel have this backport while others don't have, e.g. Pixel 10
@@ -102,7 +123,9 @@ static void disable_seccomp(void)
 
     current->seccomp.mode = 0;
     current->seccomp.filter = NULL;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
     atomic_set(&current->seccomp.filter_count, 0);
+#endif
     spin_unlock_irq(&current->sighand->siglock);
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)
@@ -119,7 +142,9 @@ static void disable_seccomp(void)
     fake->sighand = NULL;
 #endif
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0)
     seccomp_filter_release(fake);
+#endif
     kfree(fake);
 }
 

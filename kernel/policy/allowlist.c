@@ -1,3 +1,5 @@
+#include "ksu_legacy.h"
+#include <linux/sched/task.h>
 #include <linux/rcupdate.h>
 #include <linux/limits.h>
 #include <linux/rculist.h>
@@ -469,7 +471,7 @@ void ksu_persistent_allow_list()
         goto put_task;
     }
     cb->func = do_persistent_allow_list;
-    if (task_work_add(tsk, cb, TWA_RESUME)) {
+    if (ksu_task_work_add(tsk, cb, TWA_RESUME)) {
         kfree(cb);
         pr_warn("save_allow_list add task_work failed\n");
     }

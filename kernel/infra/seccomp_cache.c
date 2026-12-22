@@ -8,6 +8,26 @@
 #include "klog.h" // IWYU pragma: keep
 #include "infra/seccomp_cache.h"
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)
+/*
+ * 4.14 struct seccomp_filter has no action_cache bitmap (added in 5.11 with
+ * SECCOMP_ARCH_NATIVE_NR). The cache only matters for the reboot() magic
+ * driver-fd install, which is not used on legacy kernels (the fd is installed
+ * directly in late-load init), so these are no-ops.
+ */
+void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr)
+{
+    (void)filter;
+    (void)nr;
+}
+
+void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)
+{
+    (void)filter;
+    (void)nr;
+}
+#else
+
 struct action_cache {
     DECLARE_BITMAP(allow_native, SECCOMP_ARCH_NATIVE_NR);
 #ifdef SECCOMP_ARCH_COMPAT
@@ -63,3 +83,5 @@ void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)
     }
 #endif
 }
+
+#endif /* LINUX_VERSION_CODE >= 5.11 */
