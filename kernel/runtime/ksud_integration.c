@@ -610,6 +610,7 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
     return ret;
 }
 
+#ifdef CONFIG_KPROBES
 static int input_handle_event_handler_pre(struct kprobe *p, struct pt_regs *regs)
 {
     unsigned int *type = (unsigned int *)&PT_REGS_PARM2(regs);
@@ -627,6 +628,7 @@ static void do_stop_input_hook(struct work_struct *work)
 {
     unregister_kprobe(&input_event_kp);
 }
+#endif /* CONFIG_KPROBES */
 
 static void stop_init_rc_hook()
 {
@@ -642,8 +644,12 @@ void ksu_stop_input_hook_runtime(void)
         return;
     }
     input_hook_stopped = true;
+#ifdef CONFIG_KPROBES
     bool ret = schedule_work(&stop_input_hook_work);
     pr_info("unregister input kprobe: %d!\n", ret);
+#else
+    pr_info("no input kprobe support (CONFIG_KPROBES is off)\n");
+#endif
 }
 
 // ksud: module support
@@ -654,10 +660,14 @@ void __init ksu_ksud_init()
     ksu_syscall_table_hook(__NR_read, ksu_sys_read, &orig_sys_read);
     ksu_syscall_table_hook(__NR_fstat, ksu_sys_fstat, &orig_sys_fstat);
 
+#ifdef CONFIG_KPROBES
     ret = register_kprobe(&input_event_kp);
     pr_info("ksud: input_event_kp: %d\n", ret);
-
     INIT_WORK(&stop_input_hook_work, do_stop_input_hook);
+#else
+    (void)ret;
+    pr_info("ksud: CONFIG_KPROBES is off, skipping input_event kprobe\n");
+#endif
 }
 
 void __exit ksu_ksud_exit()
@@ -665,7 +675,9 @@ void __exit ksu_ksud_exit()
     // TODO:
     // this should be done before unregister vfs_read_kp
     // stop_init_rc_hook();
+#ifdef CONFIG_KPROBES
     unregister_kprobe(&input_event_kp);
+#endif
 
     if (module_rc_buf) {
         free_module_rc();

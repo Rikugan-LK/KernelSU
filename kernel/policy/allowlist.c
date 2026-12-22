@@ -1,3 +1,4 @@
+#include "ksu_legacy.h"
 #include <linux/rcupdate.h>
 #include <linux/limits.h>
 #include <linux/rculist.h>

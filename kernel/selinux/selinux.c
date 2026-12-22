@@ -3,8 +3,16 @@
 #include "linux/sched.h"
 #include "objsec.h"
 #include "linux/version.h"
+#include "linux/kallsyms.h"
 #include "klog.h" // IWYU pragma: keep
 #include "ksu.h"
+
+/* 4.14 has no selinux_cred() accessor; each LSM keeps a single cred blob. */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+#ifndef selinux_cred
+#define selinux_cred(cred) ((struct task_security_struct *)((cred)->security))
+#endif
+#endif
 
 /*
  * Cached SID values for frequently checked contexts.
@@ -70,13 +78,24 @@ void setup_ksu_cred(void)
 
 void setenforce(bool enforce)
 {
-#ifdef CONFIG_SECURITY_SELINUX_DEVELOP
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+    /* Legacy 4.14 vendor kernels: KernelSU's sepolicy rules cannot be injected
+     * (different SELinux internals), so stay permissive rather than enforcing
+     * without rules. DFRoot already put the kernel in permissive mode. */
+    pr_info("setenforce(%d) ignored on legacy kernel, staying permissive\n", enforce ? 1 : 0);
+#elif defined(CONFIG_SECURITY_SELINUX_DEVELOP)
     selinux_state.enforcing = enforce;
 #endif
 }
 
 bool getenforce(void)
 {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+    static int *enforcing;
+    if (unlikely(!enforcing))
+        enforcing = (int *)kallsyms_lookup_name("selinux_enforcing");
+    return enforcing ? (*enforcing != 0) : true;
+#else
 #ifdef CONFIG_SECURITY_SELINUX_DISABLE
     if (selinux_state.disabled) {
         return false;
@@ -87,6 +106,7 @@ bool getenforce(void)
     return selinux_state.enforcing;
 #else
     return true;
+#endif
 #endif
 }
 

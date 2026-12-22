@@ -4,6 +4,10 @@
 #include <linux/uaccess.h>
 #include <linux/version.h>
 #include <linux/thread_info.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+#include <linux/sched/task.h>   /* tasklist_lock, init_task */
+#include <linux/sched/signal.h> /* task_pgrp(), task_session() */
+#endif
 #include "uapi/supercall.h"
 #include "supercall/internal.h"
 #include "arch.h" // IWYU pragma: keep

@@ -11,6 +11,7 @@
 #include "linux/gfp.h" // IWYU pragma: keep
 #include "linux/uaccess.h"
 #include "linux/stop_machine.h"
+#include "linux/version.h"
 #include "asm/cacheflush.h"
 #include "asm-generic/fixmap.h"
 #include "compat/jailbreak.h"
@@ -25,7 +26,9 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
 {
     struct mm_struct *mm = &init_mm;
     pgd_t *pgd;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0)
     p4d_t *p4d;
+#endif
     pud_t *pud;
     pmd_t *pmd;
     pte_t *pte;
@@ -37,6 +40,7 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
         goto fail;
     pr_debug("pgd of 0x%lx p=0x%lx v=0x%lx", addr, (uintptr_t)pgd, (uintptr_t)pgd_val(*pgd));
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0)
     p4d = p4d_offset(pgd, addr);
     if (p4d_none(*p4d) || p4d_bad(*p4d))
         goto fail;
@@ -49,7 +53,19 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
 #endif
 
     pud = pud_offset(p4d, addr);
-    if (pud_none(*pud) || pud_bad(*pud))
+#else
+    /* 4.14 arm64 has no p4d level: pgd points straight at the pud table. */
+    pud = pud_offset(pgd, addr);
+#endif
+    if (pud_none(*pud))
+        goto fail;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
+    if (pud_sect(*pud)) {
+        pr_debug("Address 0x%lx maps to a PUD-level huge page\n", addr);
+        return (pud_val(*pud) & PUD_MASK) + (addr & ~PUD_MASK);
+    }
+#endif
+    if (pud_bad(*pud))
         goto fail;
     pr_debug("pud of 0x%lx p=0x%lx v=0x%lx", addr, (uintptr_t)pud, (uintptr_t)pud_val(*pud));
 #if defined(pud_leaf)
@@ -61,6 +77,12 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
 
     pmd = pmd_offset(pud, addr);
     pr_debug("pmd of 0x%lx p=0x%lx v=0x%lx", addr, (uintptr_t)pmd, (uintptr_t)pmd_val(*pmd));
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
+    if (pmd_sect(*pmd)) {
+        pr_debug("Address 0x%lx maps to a PMD-level huge page\n", addr);
+        return (pmd_val(*pmd) & PMD_MASK) + (addr & ~PMD_MASK);
+    }
+#endif
 #if defined(pmd_leaf)
     if (pmd_leaf(*pmd)) {
         pr_debug("Address 0x%lx maps to a PMD-level huge page\n", addr);
@@ -99,8 +121,15 @@ fail:
     })
 #define ksu_flush_icache(start, end) caches_clean_inval_pou(start, end)
 #else
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
+/* 4.14 arm64 only exports flush_icache_range(), which cleans the dcache to
+ * the point of unification and invalidates the icache for the range. */
+#define ksu_flush_dcache(start, sz) flush_icache_range((unsigned long)(start), (unsigned long)(start) + (sz))
+#define ksu_flush_icache(start, end) flush_icache_range((unsigned long)(start), (unsigned long)(end))
+#else
 #define ksu_flush_dcache(start, sz) __flush_dcache_area((void *)start, sz)
 #define ksu_flush_icache(start, end) __flush_icache_range(start, end)
+#endif
 #endif
 
 struct patch_text_info {
@@ -148,7 +177,11 @@ static int ksu_patch_text_nosync(void *dst, void *src, size_t len, int flags)
     void *map = set_fixmap_offset(FIX_TEXT_POKE0, phy);
     pr_debug("fixmap addr for patch 0x%lx: 0x%lx\n", p, (unsigned long)map);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
+    ret = (int)probe_kernel_write(map, src, len);
+#else
     ret = (int)copy_to_kernel_nofault(map, src, len);
+#endif
 
     clear_fixmap(FIX_TEXT_POKE0);
 

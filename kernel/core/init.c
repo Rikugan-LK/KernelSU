@@ -158,6 +158,17 @@ int __init kernelsu_init(void)
         // can continue to access /data/app etc. after enforcement.
         escape_to_root_for_init();
 
+#if !defined(CONFIG_KPROBES) || LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
+        // Non-GKI vendor kernels built without CONFIG_KPROBES cannot install the
+        // driver fd through the reboot() kprobe. We are running inside the ksud
+        // loader process right now, so hand the [ksu_driver] fd to it directly;
+        // ksud discovers it by scanning /proc/self/fd.
+        {
+            int ksu_fd = ksu_install_fd();
+            pr_info("late-load: installed ksu fd %d for loader process\n", ksu_fd);
+        }
+#endif
+
         ksu_allowlist_init();
         ksu_load_allow_list();
 
@@ -237,6 +248,6 @@ MODULE_AUTHOR("weishu");
 MODULE_DESCRIPTION("Android KernelSU");
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
 MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
-#else
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
 MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
 #endif

@@ -17,6 +17,11 @@
 #include "util.h"
 #include "klog.h" // IWYU pragma: keep
 
+/* 4.14 passes a bool "notify" to task_work_add(); true == TWA_RESUME. */
+#ifndef TWA_RESUME
+#define TWA_RESUME true
+#endif
+
 #define KSU_DRIVER_PERMISSION_SU_SESSION (1UL << 0)
 
 struct ksu_driver_context {
@@ -113,6 +118,7 @@ static void ksu_install_fd_tw_func(struct callback_head *cb)
     kfree(tw);
 }
 
+#ifdef CONFIG_KPROBES
 static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
 {
     struct pt_regs *real_regs = PT_REAL_REGS(regs);
@@ -143,9 +149,11 @@ static struct kprobe reboot_kp = {
     .symbol_name = REBOOT_SYMBOL,
     .pre_handler = reboot_handler_pre,
 };
+#endif /* CONFIG_KPROBES */
 
 void __init ksu_supercalls_init(void)
 {
+#ifdef CONFIG_KPROBES
     int rc;
 
     ksu_supercall_dump_commands();
@@ -156,10 +164,15 @@ void __init ksu_supercalls_init(void)
     } else {
         pr_info("reboot kprobe registered successfully\n");
     }
+#else
+    pr_info("supercalls: CONFIG_KPROBES is off, driver fd is installed directly\n");
+#endif
 }
 
 void __exit ksu_supercalls_exit(void)
 {
+#ifdef CONFIG_KPROBES
     unregister_kprobe(&reboot_kp);
+#endif
     ksu_supercall_cleanup_state();
 }

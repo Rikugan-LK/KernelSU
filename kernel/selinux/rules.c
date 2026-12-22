@@ -1,8 +1,33 @@
+#include <linux/version.h>
+#include <linux/types.h>
+#include <linux/uaccess.h>
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+/*
+ * Legacy 4.14 vendor kernels have the pre-selinux_state SELinux internals, so
+ * KernelSU's policy-rule injection is not available. DFRoot puts the kernel
+ * in permissive mode before loading this module and setenforce() keeps it
+ * permissive, so no policy edits are required for root to work.
+ */
+#include "klog.h" // IWYU pragma: keep
+#include "selinux.h"
+
+struct selinux_policy;
+struct selinux_policy *backup_sepolicy;
+
+void apply_kernelsu_rules(void)
+{
+    pr_info("legacy kernel: skipping sepolicy rule injection (SELinux stays permissive)\n");
+}
+
+int handle_sepolicy(void __user *user_data, u64 data_len)
+{
+    pr_info("legacy kernel: sepolicy loading not supported\n");
+    return -EOPNOTSUPP;
+}
+#else
 #include "linux/rcupdate.h"
 #include "security.h"
-#include <linux/uaccess.h>
-#include <linux/types.h>
-#include <linux/version.h>
 #include <linux/lockdep.h>
 #include <linux/slab.h>
 #include <linux/string.h>
@@ -532,3 +557,5 @@ out_free:
 
     return ret;
 }
+
+#endif /* LINUX_VERSION_CODE >= 4.17 */

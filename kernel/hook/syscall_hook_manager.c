@@ -92,7 +92,7 @@ static struct kretprobe *syscall_regfunc_rp = NULL;
 static struct kretprobe *syscall_unregfunc_rp = NULL;
 #endif
 
-#ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && !defined(KSU_LEGACY_DIRECT_SYSCALL_HOOKS)
 // sys_enter handler: redirect hooked syscalls to the dispatcher
 static void ksu_sys_enter_handler(void *data, struct pt_regs *regs, long id)
 {
@@ -125,6 +125,46 @@ static void ksu_sys_enter_handler(void *data, struct pt_regs *regs, long id)
 }
 #endif
 
+#ifdef KSU_LEGACY_DIRECT_SYSCALL_HOOKS
+/*
+ * 4.14 arm64 has no sys_enter tracepoint in this kernel configuration, so the
+ * dispatcher/tracepoint redirection cannot be used. Instead patch the hooked
+ * syscalls' entries in sys_call_table directly with small C wrappers that
+ * rebuild a pt_regs from the register arguments and reuse the same hook logic.
+ */
+#define KSU_LEGACY_WRAP(name, nr)                                                                                      \
+    static long ksu_legacy_wrap_##name(unsigned long a0, unsigned long a1, unsigned long a2, unsigned long a3,        \
+                                       unsigned long a4, unsigned long a5)                                             \
+    {                                                                                                                  \
+        struct pt_regs regs;                                                                                           \
+        memset(&regs, 0, sizeof(regs));                                                                                \
+        regs.regs[0] = a0;                                                                                             \
+        regs.regs[1] = a1;                                                                                             \
+        regs.regs[2] = a2;                                                                                             \
+        regs.regs[3] = a3;                                                                                             \
+        regs.regs[4] = a4;                                                                                             \
+        regs.regs[5] = a5;                                                                                             \
+        regs.syscallno = (nr);                                                                                         \
+        regs.regs[8] = (nr); /* PT_REGS_ORIG_SYSCALL */                                                                \
+        return ksu_hook_##name((nr), &regs);                                                                           \
+    }
+
+KSU_LEGACY_WRAP(setresuid, __NR_setresuid)
+KSU_LEGACY_WRAP(execve, __NR_execve)
+KSU_LEGACY_WRAP(execveat, __NR_execveat)
+KSU_LEGACY_WRAP(newfstatat, __NR_newfstatat)
+KSU_LEGACY_WRAP(faccessat, __NR_faccessat)
+
+static void __init ksu_install_legacy_syscall_hooks(void)
+{
+    ksu_syscall_table_hook(__NR_setresuid, (syscall_fn_t)ksu_legacy_wrap_setresuid, NULL);
+    ksu_syscall_table_hook(__NR_execve, (syscall_fn_t)ksu_legacy_wrap_execve, NULL);
+    ksu_syscall_table_hook(__NR_execveat, (syscall_fn_t)ksu_legacy_wrap_execveat, NULL);
+    ksu_syscall_table_hook(__NR_newfstatat, (syscall_fn_t)ksu_legacy_wrap_newfstatat, NULL);
+    ksu_syscall_table_hook(__NR_faccessat, (syscall_fn_t)ksu_legacy_wrap_faccessat, NULL);
+}
+#endif
+
 void __init ksu_syscall_hook_manager_init(void)
 {
     int ret;
@@ -142,7 +182,10 @@ void __init ksu_syscall_hook_manager_init(void)
     ksu_register_syscall_hook(__NR_newfstatat, ksu_hook_newfstatat);
     ksu_register_syscall_hook(__NR_faccessat, ksu_hook_faccessat);
 
-#ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+#ifdef KSU_LEGACY_DIRECT_SYSCALL_HOOKS
+    (void)ret;
+    ksu_install_legacy_syscall_hooks();
+#elif defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS)
     ret = register_trace_prio_sys_enter(ksu_sys_enter_handler, NULL, INT_MIN);
 #ifndef CONFIG_KRETPROBES
     ksu_mark_running_process_locked();
@@ -161,7 +204,7 @@ void __init ksu_syscall_hook_manager_init(void)
 void __exit ksu_syscall_hook_manager_exit(void)
 {
     pr_info("hook_manager: ksu_hook_manager_exit called\n");
-#ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && !defined(KSU_LEGACY_DIRECT_SYSCALL_HOOKS)
     unregister_trace_sys_enter(ksu_sys_enter_handler, NULL);
     tracepoint_synchronize_unregister();
     pr_info("hook_manager: sys_enter tracepoint unregistered\n");

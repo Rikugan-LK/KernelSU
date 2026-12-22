@@ -99,8 +99,39 @@ mod android {
         bail!("Parse KMI from modules failed")
     }
 
+    /// Non-GKI kernels (e.g. Samsung 4.14.113 on Android 11) do not put an
+    /// "androidNN" token in uname -r and ship no modules with a KMI vermagic.
+    /// Build the vendor KMI name from the kernel release plus the Android
+    /// release property: "android11-4.14".
+    fn parse_kmi_from_android_props() -> Result<String> {
+        let (major, minor, _patch) = get_kernel_version()?;
+        let release = ["/system/build.prop", "/vendor/build.prop"]
+            .iter()
+            .filter_map(|path| std::fs::read_to_string(path).ok())
+            .find_map(|content| {
+                content.lines().find_map(|line| {
+                    line.trim()
+                        .strip_prefix("ro.build.version.release=")
+                        .map(|value| value.trim().to_string())
+                })
+            })
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                Command::new("getprop")
+                    .arg("ro.build.version.release")
+                    .output()
+                    .ok()
+                    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+                    .filter(|value| !value.is_empty())
+            })
+            .ok_or_else(|| anyhow!("Failed to detect Android release for non-GKI KMI"))?;
+        Ok(format!("android{}-{}.{}", release, major, minor))
+    }
+
     pub fn get_current_kmi() -> Result<String> {
-        parse_kmi_from_uname().or_else(|_| parse_kmi_from_modules())
+        parse_kmi_from_uname()
+            .or_else(|_| parse_kmi_from_modules())
+            .or_else(|_| parse_kmi_from_android_props())
     }
 
     fn calculate_sha1(file_path: impl AsRef<Path>) -> Result<String> {

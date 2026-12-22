@@ -63,6 +63,14 @@ unsigned long __nocfi find_kernel_symbol_exact(const char *symbol_name)
         return addr;
     }
 #endif
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
+    /* 4.14 vendor kernels (e.g. Samsung 4.14.113) export kallsyms_lookup_name
+     * with EXPORT_SYMBOL_GPL, but not kallsyms_lookup(), which is only used to
+     * filter out module symbols. There are no modules shadowing kernel symbols
+     * on these devices, so look the name up directly. */
+    (void)addr;
+    return kallsyms_lookup_name(symbol_name);
+#else
     char *module_name = NULL;
     char buf[KSYM_SYMBOL_LEN];
 
@@ -74,6 +82,7 @@ unsigned long __nocfi find_kernel_symbol_exact(const char *symbol_name)
         return 0;
     }
     return addr;
+#endif
 }
 
 static inline bool ksu_symbol_has_suffix(const char *name, size_t name_len, const char *suffix, size_t suffix_len)

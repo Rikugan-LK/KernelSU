@@ -1,6 +1,7 @@
 #ifndef KSU_EVENT_QUEUE_H
 #define KSU_EVENT_QUEUE_H
 
+#include <linux/version.h>
 #include <linux/fs.h>
 #include <linux/gfp.h>
 #include <linux/list.h>
@@ -9,6 +10,10 @@
 #include <linux/spinlock.h>
 #include <linux/types.h>
 #include <linux/wait.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
+#include <uapi/linux/eventpoll.h>
+typedef unsigned int __poll_t;
+#endif
 
 #define KSU_EVENT_RECORD_FLAG_INTERNAL (1U << 0)
 #define KSU_EVENT_QUEUE_TYPE_DROPPED ((__u16)0xFFFF)

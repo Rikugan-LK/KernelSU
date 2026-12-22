@@ -1,3 +1,13 @@
+#include <linux/version.h>
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+/*
+ * Legacy 4.14 SELinux has a completely different policy database layout.
+ * KernelSU's policy rewriting is disabled there (rules.c provides stubs and
+ * the kernel stays permissive), so this translation unit is empty.
+ */
+typedef int ksu_sepolicy_legacy_stub;
+#else
 #include "ss/avtab.h"
 #include "ss/constraint.h"
 #include "ss/ebitmap.h"
@@ -980,3 +990,5 @@ out_free_data:
 
     return ERR_PTR(ret);
 }
+
+#endif /* LINUX_VERSION_CODE >= 4.17 */
