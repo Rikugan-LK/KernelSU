@@ -13,6 +13,13 @@
 syscall_fn_t *ksu_syscall_table = NULL;
 int ksu_dispatcher_nr = -1;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
+/* Snapshot of sys_call_table[nr] before direct legacy hooking.  The legacy
+ * wrappers must call this handler, not sys_call_table[nr] (which now points
+ * at the wrapper itself). */
+syscall_fn_t ksu_syscall_original_table[__NR_syscalls];
+#endif
+
 // Hook registration table — read with READ_ONCE from tracepoint/dispatcher
 // context, written with WRITE_ONCE from init/exit context.
 static ksu_syscall_hook_fn syscall_hooks[__NR_syscalls];
@@ -63,6 +70,11 @@ void ksu_syscall_table_hook(int nr, syscall_fn_t fn, syscall_fn_t *old)
     if (old)
         *old = orig;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
+    if (!READ_ONCE(ksu_syscall_original_table[nr]))
+        WRITE_ONCE(ksu_syscall_original_table[nr], orig);
+#endif
+
     // Record for later restoration
     int i;
     bool found = false;
@@ -102,6 +114,9 @@ void ksu_syscall_table_unhook(int nr)
     for (i = 0; i < hooked_count; i++) {
         if (hooked_entries[i].nr == nr) {
             patch_syscall_table(nr, hooked_entries[i].orig);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
+            WRITE_ONCE(ksu_syscall_original_table[nr], NULL);
+#endif
             // Remove entry by swapping with last
             hooked_entries[i] = hooked_entries[--hooked_count];
             mutex_unlock(&hooked_entries_lock);

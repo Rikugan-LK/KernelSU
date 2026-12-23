@@ -58,6 +58,14 @@ jobs:
             fi
           done
 
+      - name: Add prebuilt non-GKI LKMs
+        run: |
+          for ko in prebuilt/*_kernelsu.ko; do
+            [ -f "$ko" ] || continue
+            base=$(basename "$ko")
+            cp "$ko" "lkm/lkm-aarch64-${base}"
+          done
+
       - name: Display structure of downloaded files
         run: ls -R
 

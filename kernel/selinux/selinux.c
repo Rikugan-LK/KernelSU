@@ -30,10 +30,17 @@ static u32 cached_su_sid __read_mostly = 0;
 static u32 cached_zygote_sid __read_mostly = 0;
 static u32 cached_init_sid __read_mostly = 0;
 u32 ksu_file_sid __read_mostly = 0;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+/* Legacy vendors: KernelSU sepolicy rules are not injected, so the ksu/su
+ * domains do not exist in the loaded policy. Use an existing, harmless SID
+ * (shell, falling back to init) for KernelSU domains; the SELinux hooks that
+ * would enforce anything are bypassed on this path. */
+static u32 legacy_fallback_sid __read_mostly = 0;
+#endif
 
 static int transive_to_domain(const char *domain, struct cred *cred, bool clear_exec_sid)
 {
-    u32 sid;
+    u32 sid = 0;
     int error;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
     struct task_security_struct *tsec;
@@ -48,6 +55,13 @@ static int transive_to_domain(const char *domain, struct cred *cred, bool clear_
     error = security_secctx_to_secid(domain, strlen(domain), &sid);
     if (error) {
         pr_info("security_secctx_to_secid %s -> sid: %d, error: %d\n", domain, sid, error);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+        if (legacy_fallback_sid) {
+            sid = legacy_fallback_sid;
+            error = 0;
+            pr_info("legacy kernel: using fallback SID %u for %s\n", sid, domain);
+        }
+#endif
     }
     if (!error) {
         tsec->sid = sid;
@@ -142,6 +156,17 @@ void cache_sid(void)
     if (err) {
         pr_warn("Failed to cache kernel su domain SID: %d\n", err);
         cached_su_sid = 0;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+        if (security_secctx_to_secid("u:r:shell:s0", strlen("u:r:shell:s0"), &legacy_fallback_sid) == 0 &&
+            legacy_fallback_sid != 0) {
+            cached_su_sid = legacy_fallback_sid;
+        } else if (security_secctx_to_secid(INIT_CONTEXT, strlen(INIT_CONTEXT), &legacy_fallback_sid) == 0 &&
+                   legacy_fallback_sid != 0) {
+            cached_su_sid = legacy_fallback_sid;
+        }
+        if (cached_su_sid)
+            pr_info("legacy kernel: cached fallback su SID: %u\n", cached_su_sid);
+#endif
     } else {
         pr_info("Cached su SID: %u\n", cached_su_sid);
     }
@@ -166,6 +191,11 @@ void cache_sid(void)
     if (err) {
         pr_warn("Failed to cache ksu_file SID: %d\n", err);
         ksu_file_sid = 0;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+        ksu_file_sid = cached_su_sid;
+        if (ksu_file_sid)
+            pr_info("legacy kernel: cached fallback ksu_file SID: %u\n", ksu_file_sid);
+#endif
     } else {
         pr_info("Cached ksu_file SID: %u\n", ksu_file_sid);
     }

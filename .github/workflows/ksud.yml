@@ -28,6 +28,8 @@ jobs:
       if: ${{ inputs.pack_lkm }}
       run: |
         cp aarch64-android*-lkm/*_kernelsu.ko ./userspace/ksud/bin/aarch64/
+        # Non-GKI vendor kernel modules (built offline against the vendor tree)
+        cp prebuilt/*_kernelsu.ko ./userspace/ksud/bin/aarch64/
 
     - name: Prepare ksuinit
       if: ${{ inputs.pack_ksuinit }}
